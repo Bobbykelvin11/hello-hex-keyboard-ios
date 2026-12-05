@@ -345,10 +345,13 @@ final class GrammarEngine {
         }
         if GrammarEngine.isSentenceStart(context) { return ["I", "The", "Thanks"] }
         let prev2 = GrammarEngine.previousWords(context, count: 2)
-        if prev2.count == 2, let n = GrammarEngine.nextWords[prev2.joined(separator: " ")] { return n }
-        if let p = prev2.last, let n = Bigrams.shared.next(p) { return n }
-        if let p = prev2.last, let n = GrammarEngine.nextWords[p] { return n }
-        return ["the", "and", "to"]
+        // next-word prediction: words YOU usually type next come first, then the bigram list
+        let learned = prev2.last.map { UserBigrams.shared.next($0) } ?? []
+        var base: [String] = ["the", "and", "to"]
+        if prev2.count == 2, let n = GrammarEngine.nextWords[prev2.joined(separator: " ")] { base = n }
+        else if let p = prev2.last, let n = Bigrams.shared.next(p) { base = n }
+        else if let p = prev2.last, let n = GrammarEngine.nextWords[p] { base = n }
+        return UserBigrams.merge(learned: learned, base: base)
     }
 }
 
