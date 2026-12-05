@@ -32,6 +32,18 @@ extension SharedStore {
         set { defaults.set(newValue, forKey: "hh.aiLiveCheck") }
     }
 
+    /// Typing language + layouts (Languages screen). "auto" follows the dictation language.
+    var languagePrefs: LanguagePrefs {
+        get {
+            guard let d = defaults.data(forKey: "hh.languagePrefs"), let p = try? JSONDecoder().decode(LanguagePrefs.self, from: d) else { return LanguagePrefs() }
+            return p
+        }
+        set { if let d = try? JSONEncoder().encode(newValue) { defaults.set(d, forKey: "hh.languagePrefs") } }
+    }
+    var typingLanguage: KeyLanguage { languagePrefs.resolved() }
+    var dictationLanguage: KeyLanguage { KeyLanguages.language(languagePrefs.dictation) }
+    var typingLayout: KeyLayoutID { languagePrefs.layout() }
+
     /// Translate what I say: "" = off, else the target language.
     var voiceTranslate: String {
         get { defaults.string(forKey: "hh.voiceTranslate") ?? "" }
@@ -76,6 +88,8 @@ enum SettingsBridge {
         var vocab: [String]
         var replaceField: Bool
         var translate: String
+        /// Languages and layouts (1.2.0). Optional so older settings lines still import.
+        var langs: LanguagePrefs?
     }
 
     static func encode(_ p: Payload) -> String {
@@ -91,7 +105,8 @@ enum SettingsBridge {
 
     static func export(_ s: SharedStore) -> String {
         encode(Payload(apiKey: s.apiKey, model: s.model, style: s.voiceStyle.rawValue, words: s.voiceCorrections,
-                       vocab: s.voiceVocab, replaceField: s.voiceReplacesField, translate: s.voiceTranslate))
+                       vocab: s.voiceVocab, replaceField: s.voiceReplacesField, translate: s.voiceTranslate,
+                       langs: s.languagePrefs))
     }
 
     /// Returns a short summary of what was imported, or nil if the text isn't a HelloHex settings line / key.
@@ -106,6 +121,7 @@ enum SettingsBridge {
             s.voiceVocab = p.vocab
             s.voiceReplacesField = p.replaceField
             s.voiceTranslate = p.translate
+            if let l = p.langs { s.languagePrefs = l }
             return "Settings imported: \(p.words.count) words" + (p.apiKey.isEmpty ? "" : ", AI key")
         }
         if t.hasPrefix("gsk_") || t.hasPrefix("sk-") || t.hasPrefix("sk_") {
