@@ -20,6 +20,30 @@ extension SharedStore {
         }
     }
 
+    /// Voice engine (1.3.0): Automatic = Whisper when a Groq key is saved, else Apple speech.
+    var speechEngine: SpeechEngine {
+        get { SpeechEngine(rawValue: defaults.string(forKey: "hh.speechEngine") ?? "") ?? .auto }
+        set { defaults.set(newValue.rawValue, forKey: "hh.speechEngine") }
+    }
+    /// Let Whisper detect the language instead of using the Languages setting.
+    var whisperAutoLanguage: Bool {
+        get { defaults.bool(forKey: "hh.whisperAuto") }
+        set { defaults.set(newValue, forKey: "hh.whisperAuto") }
+    }
+    /// Whisper needs the user's own free Groq key (they start with gsk_).
+    var groqKey: String {
+        let k = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return k.hasPrefix("gsk_") ? k : ""
+    }
+    var hasGroqKey: Bool { !groqKey.isEmpty }
+    /// ISO-639-1 code for Whisper, or nil to auto-detect.
+    var whisperLanguage: String? {
+        whisperAutoLanguage ? nil : GroqSpeech.whisperLanguage(from: languagePrefs.dictation)
+    }
+    func speechPlan(fullAccess: Bool) -> (plan: SpeechPlan, reason: String) {
+        SpeechEngineChoice.select(pref: speechEngine, hasGroqKey: hasGroqKey, fullAccess: fullAccess)
+    }
+
     /// Push-to-talk: hold the Hex key, talk, let go. Tap still toggles recording.
     var holdToTalk: Bool {
         get { defaults.object(forKey: "hh.holdToTalk") == nil ? true : defaults.bool(forKey: "hh.holdToTalk") }
@@ -90,6 +114,9 @@ enum SettingsBridge {
         var translate: String
         /// Languages and layouts (1.2.0). Optional so older settings lines still import.
         var langs: LanguagePrefs?
+        /// Voice engine (1.3.0): "auto" | "whisper" | "apple", plus Whisper language auto-detect.
+        var speech: String?
+        var whisperAuto: Bool?
     }
 
     static func encode(_ p: Payload) -> String {
@@ -106,7 +133,7 @@ enum SettingsBridge {
     static func export(_ s: SharedStore) -> String {
         encode(Payload(apiKey: s.apiKey, model: s.model, style: s.voiceStyle.rawValue, words: s.voiceCorrections,
                        vocab: s.voiceVocab, replaceField: s.voiceReplacesField, translate: s.voiceTranslate,
-                       langs: s.languagePrefs))
+                       langs: s.languagePrefs, speech: s.speechEngine.rawValue, whisperAuto: s.whisperAutoLanguage))
     }
 
     /// Returns a short summary of what was imported, or nil if the text isn't a HelloHex settings line / key.
@@ -122,6 +149,8 @@ enum SettingsBridge {
             s.voiceReplacesField = p.replaceField
             s.voiceTranslate = p.translate
             if let l = p.langs { s.languagePrefs = l }
+            if let e = p.speech.flatMap(SpeechEngine.init(rawValue:)) { s.speechEngine = e }
+            if let a = p.whisperAuto { s.whisperAutoLanguage = a }
             return "Settings imported: \(p.words.count) words" + (p.apiKey.isEmpty ? "" : ", AI key")
         }
         if t.hasPrefix("gsk_") || t.hasPrefix("sk-") || t.hasPrefix("sk_") {

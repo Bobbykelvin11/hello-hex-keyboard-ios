@@ -96,7 +96,7 @@ enum OutputGuard {
     }
 
     /// Kind of tool, for validation.
-    enum Kind { case rewrite, generate, translate, clean }
+    enum Kind { case rewrite, generate, translate, clean, polish }
 
     /// Is this output OK to replace the field with?
     static func acceptable(_ output: String, input: String, kind: Kind) -> Bool {
@@ -111,6 +111,11 @@ enum OutputGuard {
             // voice clean-up keeps the same words, give or take punctuation, fillers and Pidgin fixes
             if o.count > inLen * 2 + 40 || o.count * 3 < inLen { return false }
             if overlap(input, o) < 0.4 { return false }
+        case .polish:
+            // a rambling voice note shrinks a lot once fillers, repeats and false starts go
+            if o.count > inLen * 2 + 60 || o.count * 10 < inLen { return false }
+            // dropped fillers and repeats lower overlap(input, o), so check the other way: the output must be built from what was said
+            if overlap(o, input) < 0.3 { return false }
         case .rewrite:
             if o.count > inLen * 5 + 300 { return false }
             if input.count > 25 && overlap(input, o) < 0.2 { return false }
