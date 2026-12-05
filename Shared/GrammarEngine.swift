@@ -27,6 +27,9 @@ final class GrammarEngine {
 
     private let checker = UITextChecker()
     let language: String
+    /// English keeps every English rule and word list; other languages use the system dictionary only.
+    let englishMode: Bool
+    let keyLanguage: KeyLanguage
 
     private struct Rule {
         let regex: NSRegularExpression
@@ -37,10 +40,15 @@ final class GrammarEngine {
     }
     private var rules: [Rule] = []
 
-    init() {
+    init(typing: KeyLanguage = KeyLanguages.fallback) {
         let langs = UITextChecker.availableLanguages
-        language = langs.first(where: { $0 == "en_US" }) ?? langs.first(where: { $0.hasPrefix("en") }) ?? "en_US"
-        rules = GrammarEngine.makeRules()
+        keyLanguage = typing
+        englishMode = typing.isEnglish
+        var chosen: String?
+        for id in typing.spellIDs where langs.contains(id) { chosen = id; break }
+        if chosen == nil { chosen = langs.first(where: { $0.hasPrefix(typing.base) }) }
+        language = chosen ?? langs.first(where: { $0 == "en_US" }) ?? langs.first(where: { $0.hasPrefix("en") }) ?? "en_US"
+        rules = typing.isEnglish ? GrammarEngine.makeRules() : []
     }
 
     // MARK: Word tables
@@ -250,7 +258,7 @@ final class GrammarEngine {
             if let f = word.first, f.isUppercase, !GrammarEngine.isSentenceStart(ns.substring(to: r.location)) { continue } // likely a name
             let guesses = checker.guesses(forWordRange: r, in: text, language: language) ?? []
             let lower = word.lowercased()
-            let best = GrammarEngine.typos[lower] ?? guesses.first
+            let best = (englishMode ? GrammarEngine.typos[lower] : nil) ?? guesses.first
             guard let g = best, g.lowercased() != lower else { continue }
             issues.append(WritingIssue(kind: .spelling, range: r, original: word, replacement: GrammarEngine.matchCase(g, like: word), message: "Possible spelling mistake"))
         }
@@ -311,6 +319,7 @@ final class GrammarEngine {
     func autocorrection(for word: String, sentenceStart: Bool = false) -> String? {
         guard !word.isEmpty else { return nil }
         if SharedStore.shared.isPersonal(word) { return nil }
+        if !englishMode { return foreignAutocorrection(for: word) }
         if let q = SpellCore.quickFix(word) { return q }
         guard SpellCore.eligible(word, sentenceStart: sentenceStart) else { return nil }
         let lower = word.lowercased()
@@ -325,7 +334,27 @@ final class GrammarEngine {
         return SpellCore.best(for: word, rank: { lex.rank($0) }, guesses: guesses)
     }
 
+    /// Other languages: the system dictionary decides. Only a close, single-word guess is applied.
+    private func foreignAutocorrection(for word: String) -> String? {
+        guard word.count >= 3, word.count <= 20, word.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" || $0 == "-" }) else { return nil }
+        if word.count > 1 && word == word.uppercased() { return nil }
+        let ns = word as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        let miss = checker.rangeOfMisspelledWord(in: word, range: full, startingAt: 0, wrap: false, language: language)
+        guard miss.location != NSNotFound else { return nil }
+        let lower = word.lowercased()
+        for g in checker.guesses(forWordRange: full, in: word, language: language) ?? [] {
+            let gl = g.lowercased()
+            guard gl != lower, !g.contains(" "), abs(g.count - word.count) <= 1 else { continue }
+            guard SpellCore.damerau(lower, gl) <= 1 || (SpellCore.damerau(lower, gl) == 2 && word.count >= 6) else { continue }
+            guard gl.first == lower.first else { continue }
+            return GrammarEngine.matchCase(g, like: word)
+        }
+        return nil
+    }
+
     func predictions(context: String) -> [String] {
+        if !englishMode { return foreignPredictions(context: context) }
         let partial = GrammarEngine.trailingWord(context)
         let personal = SharedStore.shared.personalWords
         if !partial.isEmpty {
@@ -352,6 +381,28 @@ final class GrammarEngine {
         else if let p = prev2.last, let n = Bigrams.shared.next(p) { base = n }
         else if let p = prev2.last, let n = GrammarEngine.nextWords[p] { base = n }
         return UserBigrams.merge(learned: learned, base: base)
+    }
+
+    private func foreignPredictions(context: String) -> [String] {
+        let partial = GrammarEngine.trailingWord(context)
+        if partial.isEmpty {
+            if GrammarEngine.isSentenceStart(context) { return Array(keyLanguage.starters.prefix(3)) }
+            let learned = GrammarEngine.previousWords(context, count: 1).last.map { UserBigrams.shared.next($0) } ?? []
+            return UserBigrams.merge(learned: learned, base: Array(keyLanguage.starters.map { $0.lowercased() }.prefix(3)))
+        }
+        var out: [String] = []
+        let lower = partial.lowercased()
+        for p in SharedStore.shared.personalWords where p.lowercased().hasPrefix(lower) && p.lowercased() != lower { out.append(p) }
+        if let ac = foreignAutocorrection(for: partial), ac != partial { out.append(ac) }
+        let ns = partial as NSString
+        let comps = checker.completions(forPartialWordRange: NSRange(location: 0, length: ns.length), in: partial, language: language) ?? []
+        for c in comps where c.lowercased() != lower {
+            let mc = GrammarEngine.matchCase(c, like: partial)
+            if !out.contains(mc) { out.append(mc) }
+            if out.count >= 3 { break }
+        }
+        if out.count < 3 && !out.contains(partial) { out.insert("“\(partial)”", at: min(1, out.count)) }
+        return Array(out.prefix(3))
     }
 }
 

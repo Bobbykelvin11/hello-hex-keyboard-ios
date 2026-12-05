@@ -10,12 +10,14 @@ final class LiveChecker {
     let state = CheckState()
     var enabled = true
     var aiEnabled = true
+    /// The typing language. English keeps every English rule; others get spelling only.
+    var language = KeyLanguages.fallback
 
     private let queue = DispatchQueue(label: "hellohex.grammar", qos: .utility)
     private var engineStore: GrammarEngine?          // created on `queue` (keeps keyboard start-up instant)
-    private var engine: GrammarEngine {
-        if let e = engineStore { return e }
-        let e = GrammarEngine()
+    private func engine(for lang: KeyLanguage) -> GrammarEngine {
+        if let e = engineStore, e.keyLanguage.code == lang.code { return e }
+        let e = GrammarEngine(typing: lang)
         engineStore = e
         return e
     }
@@ -32,9 +34,10 @@ final class LiveChecker {
     func textChanged(_ text: String, atStart: Bool, network: Bool) {
         guard enabled else { return }
         if let a = state.ai, !LiveChecker.stillValid(a, in: text) { state.ai = nil }
+        let lang = language
         coalescer.submit(compute: { [weak self] () -> [LiveIssue]? in
             guard let self = self else { return nil }
-            return LiveChecker.issues(in: text, atStart: atStart, engine: self.engine)
+            return LiveChecker.issues(in: text, atStart: atStart, engine: self.engine(for: lang))
         }, apply: { [weak self] found in
             guard let self = self, let found = found, let m = self.model else { return }
             // only if the text hasn't changed underneath (typing on at the end keeps the ranges valid)
@@ -49,7 +52,7 @@ final class LiveChecker {
     /// Spelling first (red), then grammar / clarity (blue); newest first inside each group.
     static func issues(in text: String, atStart: Bool, engine: GrammarEngine) -> [LiveIssue] {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        var out = LiveGrammar.check(text, typingTail: true, atStart: atStart)
+        var out = engine.englishMode ? LiveGrammar.check(text, typingTail: true, atStart: atStart) : []
         let spell = engine.check(text, ignoreTrailingWord: true).filter { $0.kind == .spelling && !$0.replacement.isEmpty }
         for s in spell where !out.contains(where: { NSIntersectionRange($0.range, s.range).length > 0 }) {
             out.append(LiveIssue(kind: .spelling, range: s.range, original: s.original, replacement: s.replacement, message: s.message))
@@ -105,7 +108,7 @@ final class LiveChecker {
 
     private func scheduleAI(_ text: String, network: Bool) {
         pauseWork?.cancel()
-        guard aiEnabled, network, let last = text.last else { return }
+        guard aiEnabled, network, language.isEnglish, let last = text.last else { return }
         let body = String(text.reversed().drop(while: { $0.isWhitespace }).reversed())
         guard let end = body.last else { return }
         if ".!?\n".contains(last) || (last == " " && ".!?".contains(end)) {
@@ -193,13 +196,15 @@ final class LiveChecker {
         state.fixBusy = true
         m.ui.overlay = .fixAll
         let ai = state.ai
+        let lang = language
         queue.async { [weak self] in
             guard let self = self else { return }
+            let eng = self.engine(for: lang)
             var t = text
             if let a = ai, let r = t.range(of: a.original, options: .backwards) { t.replaceSubrange(r, with: a.replacement) }
-            let spell = self.engine.check(t, ignoreTrailingWord: false).filter { $0.kind == .spelling && !$0.replacement.isEmpty }
-            t = self.engine.applyAll(spell, to: t)
-            t = LiveGrammar.fixAll(t)
+            let spell = eng.check(t, ignoreTrailingWord: false).filter { $0.kind == .spelling && !$0.replacement.isEmpty }
+            t = eng.applyAll(spell, to: t)
+            if lang.isEnglish { t = LiveGrammar.fixAll(t) }
             DispatchQueue.main.async {
                 self.state.fixResult = t
                 self.state.fixBusy = false

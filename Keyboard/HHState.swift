@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// What the bar above the keys shows.
-enum BarMode: Equatable { case normal, tools, tones, languages, voiceStyles }
+enum BarMode: Equatable { case normal, tools, tones, languages, voiceStyles, layouts }
 
 /// What covers the keys (nil = keys).
 enum KeyOverlay: Equatable { case none, history, settings, fixAll }
@@ -99,6 +99,11 @@ final class HHState: ObservableObject {
     @Published var replaceField = true
     @Published var autocorrect = true
     @Published var liveCheck = true
+    // typing language + layout (1.2.0)
+    @Published var typingCode = "en-US"
+    @Published var typingName = "English (US)"
+    @Published var layoutID: KeyLayoutID = .qwerty
+    @Published var languageAuto = true
     @Published var aiCheck = true
     @Published var history: [VoiceEntry] = []
 

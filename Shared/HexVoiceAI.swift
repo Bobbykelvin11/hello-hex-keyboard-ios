@@ -5,6 +5,7 @@ import Foundation
 enum HexVoiceAI {
     static func process(_ raw: String, style: VoiceStyle, translate: String, allowNetwork: Bool) async -> String {
         let s = SharedStore.shared
+        if !s.dictationLanguage.isEnglish { return await plain(raw, translate: translate, allowNetwork: allowNetwork) }
         let custom = s.voiceCorrections + s.voiceMemory.corrections
         let repaired = PidginEnglish.repair(raw, custom: custom)
         let pre = HexVoice.preprocess(repaired, replacements: s.voiceCorrections)
@@ -45,6 +46,15 @@ enum HexVoiceAI {
         }
         let vocab = s.voiceVocab + s.voiceCorrections.map(\.to)
         return VoiceText.applyCasing(out, words: vocab).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Non-English dictation: the English clean-up rules don't apply, so keep the words and capitalise the start.
+    private static func plain(_ raw: String, translate: String, allowNetwork: Bool) async -> String {
+        var out = HexVoice.capitalizeFirst(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        if !out.isEmpty, !translate.isEmpty, let t = try? await AIService.runTask(.translate(out, language: translate), allowNetwork: allowNetwork) {
+            out = t.text
+        }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func styled(_ text: String, how: String, kind: OutputGuard.Kind, allowNetwork: Bool) async -> String? {
