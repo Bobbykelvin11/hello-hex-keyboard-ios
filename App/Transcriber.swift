@@ -46,7 +46,8 @@ final class Transcriber: ObservableObject {
         let custom = s.voiceCorrections + s.voiceMemory.corrections
         var raw = ""
         var engine = "Apple speech"
-        let useWhisper = (UserDefaults.standard.string(forKey: "voiceEngine") ?? "whisper") == "whisper"
+        // the Whisper models are English only: other dictation languages use Apple speech
+        let useWhisper = (UserDefaults.standard.string(forKey: "voiceEngine") ?? "whisper") == "whisper" && s.dictationLanguage.isEnglish
         if useWhisper, let t = try? await WhisperEngine.shared.transcribe(url), !t.isEmpty {
             raw = VoiceText.cleanWhisper(t)
             engine = "Whisper \(WhisperEngine.shared.model)"

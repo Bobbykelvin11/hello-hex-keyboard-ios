@@ -102,7 +102,7 @@ enum AppleFileSpeech {
     private final class Box { var done = false; var task: SFSpeechRecognitionTask? }
 
     static func recognizer() -> SFSpeechRecognizer? {
-        for id in ["en-NG", "en-US"] {
+        for id in SharedStore.shared.dictationLanguage.speechIDs {
             if let r = SFSpeechRecognizer(locale: Locale(identifier: id)), r.isAvailable { return r }
         }
         return SFSpeechRecognizer()

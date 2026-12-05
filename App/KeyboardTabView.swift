@@ -135,6 +135,16 @@ struct SettingsView: View {
                     Toggle("Hold Hex key to talk", isOn: $holdToTalk).onChange(of: holdToTalk) { s.holdToTalk = $0 }
                 }
 
+                Section {
+                    NavigationLink {
+                        LanguagesView()
+                    } label: {
+                        LabeledContent("Languages") {
+                            Text("\(SharedStore.shared.typingLanguage.native) · \(SharedStore.shared.typingLayout.title)")
+                        }
+                    }
+                } footer: { Text("Typing language and keyboard layout: QWERTY, AZERTY, QWERTZ, Dvorak, Colemak and more.") }
+
                 Section("Typing") {
                     Toggle("Autocorrect on space", isOn: $autocorrect).onChange(of: autocorrect) { s.autocorrect = $0 }
                     Toggle("Auto-capitalize", isOn: $autoCap).onChange(of: autoCap) { s.autoCapitalize = $0 }
