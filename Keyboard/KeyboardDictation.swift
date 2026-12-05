@@ -93,7 +93,7 @@ final class KeyboardDictation {
 
     /// Nigerian English first (en-NG), then US English, then the system locale.
     static func preferredRecognizer() -> SFSpeechRecognizer? {
-        for id in ["en-NG", "en_NG"] {
+        for id in SharedStore.shared.dictationLanguage.speechIDs {
             if let r = SFSpeechRecognizer(locale: Locale(identifier: id)), r.isAvailable { return r }
         }
         if let r = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), r.isAvailable { return r }

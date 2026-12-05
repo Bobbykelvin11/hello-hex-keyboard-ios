@@ -68,6 +68,7 @@ struct BarView: View {
                 case .tones: TonesRow(model: model, ui: ui)
                 case .languages: LanguagesRow(model: model, ui: ui)
                 case .voiceStyles: VoiceStylesRow(model: model, ui: ui)
+                case .layouts: LayoutsRow(model: model, ui: ui)
                 case .normal: NormalBar(model: model, ui: ui)
                 }
             }
@@ -311,6 +312,7 @@ struct ToolsRow: View {
             ForEach(HelloTool.allCases) { t in
                 Chip(title: t.title, icon: t.icon, selected: t == .magic, dark: ui.isDark) { model.useTool(t) }
             }
+            Chip(title: "\(ui.typingName) · \(ui.layoutID.title)", icon: "keyboard", dark: ui.isDark) { model.openLayouts() }
             Chip(title: "Voice style", icon: "waveform", dark: ui.isDark) { model.gridFeedback(); ui.bar = .voiceStyles }
             Chip(title: "History", icon: "clock.arrow.circlepath", dark: ui.isDark) { model.toggleHistory() }
             Chip(title: "Settings", icon: "gearshape.fill", dark: ui.isDark) { model.toggleSettings() }
@@ -337,6 +339,24 @@ struct LanguagesRow: View {
         RowShell(model: model, ui: ui, back: true) {
             ForEach(["English"] + Languages.all, id: \.self) { l in
                 Chip(title: l, selected: l == ui.translateLanguage, dark: ui.isDark) { model.chooseLanguage(l) }
+            }
+        }
+    }
+}
+
+/// Quick language + layout switch (long-press the globe, or the keyboard chip in the tools row).
+struct LayoutsRow: View {
+    let model: HHModel
+    @ObservedObject var ui: HHState
+    var body: some View {
+        RowShell(model: model, ui: ui, back: false) {
+            Chip(title: "Automatic", icon: "checkmark.circle.fill", selected: ui.languageAuto, dark: ui.isDark) { model.selectLanguage(nil) }
+            ForEach(KeyLanguages.all) { l in
+                Chip(title: l.native, selected: !ui.languageAuto && l.code == ui.typingCode, dark: ui.isDark) { model.selectLanguage(l.code) }
+            }
+            Rectangle().fill(HHColors(dark: ui.isDark).line).frame(width: 1, height: 22)
+            ForEach(KeyLayoutID.allCases) { id in
+                Chip(title: id.title, icon: "keyboard", selected: id == ui.layoutID, dark: ui.isDark) { model.selectLayout(id) }
             }
         }
     }

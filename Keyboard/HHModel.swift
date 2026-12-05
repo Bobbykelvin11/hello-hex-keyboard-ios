@@ -47,6 +47,7 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
         sDoubleSpace = store.doubleSpacePeriod
         sHaptics = store.haptics
         sSound = store.sound
+        applyLanguage(announce: false)
         ui.liveCheck = store.liveChecks
         ui.aiCheck = store.aiLiveCheck
         checker.enabled = store.liveChecks
@@ -124,10 +125,10 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
     private var fieldAutocapOff = false
     private var sAutocorrect = true, sAutoCap = true, sDoubleSpace = true, sHaptics = true, sSound = false
     private let bgQueue = DispatchQueue(label: "hellohex.checks", qos: .userInitiated)
-    private let bgEngine = GrammarEngine()
+    private var bgEngine = GrammarEngine()
     private lazy var checks = Coalescer(work: bgQueue, deliver: .main, delay: 0.05)
     private let fixQueue = DispatchQueue(label: "hellohex.fix", qos: .userInteractive)
-    private let fixEngine = GrammarEngine()
+    private var fixEngine = GrammarEngine()
     private let fixGen = Generation()
     private let swipeQueue = DispatchQueue(label: "hellohex.swipe", qos: .userInteractive)
     private let swipeGen = Generation()
@@ -286,6 +287,61 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
     func gridSymbolsToggle() { setPage(page == .symbols ? .numbers : .symbols) }
     func gridGlobe() { controller?.advanceToNextInputMode() }
 
+    // MARK: Typing language + layout (1.2.0)
+
+    private(set) var typingLanguage = KeyLanguages.fallback
+
+    /// Reads the saved language / layout and applies it. Rebuilds the keys only when something changed.
+    func applyLanguage(announce: Bool) {
+        let prefs = store.languagePrefs
+        let lang = prefs.resolved()
+        let layout = prefs.layout()
+        let changedLang = lang.code != typingLanguage.code
+        if changedLang {
+            typingLanguage = lang
+            bgEngine = GrammarEngine(typing: lang)
+            fixEngine = GrammarEngine(typing: lang)
+            checker.language = lang
+            rejected = []
+            cachedCorrection = nil
+            lastAutocorrect = nil
+            checker.clear()
+        }
+        grid?.setLayout(layout, accents: KeyLanguages.accents(for: lang))
+        grid?.swipeTyping = lang.isEnglish          // the swipe dictionary is English only
+        if ui.typingCode != lang.code { ui.typingCode = lang.code }
+        if ui.typingName != lang.name { ui.typingName = lang.name }
+        if ui.layoutID != layout { ui.layoutID = layout }
+        let auto = prefs.typing.isEmpty || prefs.typing == "auto"
+        if ui.languageAuto != auto { ui.languageAuto = auto }
+        if announce { showToast("\(lang.native) · \(layout.title)") }
+        if changedLang { scheduleCheck(delay: 0) }
+    }
+
+    func gridGlobeLong() {
+        if ui.promptActive || ui.recording { return }
+        ui.overlay = .none
+        ui.bar = .layouts
+    }
+
+    func openLayouts() { gridFeedback(); ui.bar = .layouts }
+
+    func selectLanguage(_ code: String?) {
+        gridFeedback()
+        var p = store.languagePrefs
+        p.typing = code ?? "auto"
+        store.languagePrefs = p
+        applyLanguage(announce: true)
+    }
+
+    func selectLayout(_ id: KeyLayoutID) {
+        gridFeedback()
+        var p = store.languagePrefs
+        p.layouts[p.resolved().code] = id.rawValue
+        store.languagePrefs = p
+        applyLanguage(announce: true)
+    }
+
     func gridMoveCursor(_ offset: Int) {
         guard !ui.promptActive else { return }
         proxy?.adjustTextPosition(byCharacterOffset: offset)
@@ -414,7 +470,7 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
         if token != word, token.contains(where: { "@/#.:_\\".contains($0) || $0.isNumber }) { return nil }
         let start = GrammarEngine.isSentenceStart(String(before.dropLast(word.count)))
         guard let fix = engine.autocorrection(for: word, sentenceStart: start), fix != word else {
-            if capStart, start, let f = word.first, f.isLowercase, word.allSatisfy({ $0.isLetter || $0 == "'" }),
+            if engine.englishMode, capStart, start, let f = word.first, f.isLowercase, word.allSatisfy({ $0.isLetter || $0 == "'" }),
                Lexicon.shared.rank(word.lowercased()) != nil {
                 return (word, word.prefix(1).uppercased() + word.dropFirst())
             }

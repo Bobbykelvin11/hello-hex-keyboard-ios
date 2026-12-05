@@ -20,6 +20,8 @@ protocol KeyGridDelegate: AnyObject {
     func gridPageToggle()
     func gridSymbolsToggle()
     func gridGlobe()
+    /// Long-press on the globe: the quick language / layout switch.
+    func gridGlobeLong()
     func gridEmoji()
     func gridMoveCursor(_ offset: Int)
     func gridFeedback()
@@ -140,6 +142,7 @@ final class KeyGridView: UIView, UIInputViewAudioFeedback {
         var swipeDeleted = 0
         var longPressTimer: Timer?
         var accentShown = false
+        var globeLong = false
         // swipe typing
         var trail: [CGPoint] = []
         var travel: CGFloat = 0
@@ -157,6 +160,21 @@ final class KeyGridView: UIView, UIInputViewAudioFeedback {
     private var repeatTimer: Timer?
     private var repeatCount = 0
     private var trackpadOn = false { didSet { if trackpadOn != oldValue { updateLabels() } } }
+
+    /// Letter rows of the chosen layout (HelloHex 1.2.0) and the long-press accents of the typing language.
+    private var layoutRows: [[String]] = KeyLayoutID.qwerty.rows
+    private(set) var layoutID: KeyLayoutID = .qwerty
+    private var accentMap: [String: [String]] = KeyGridView.accents
+
+    /// Switch layout and accents. Rebuilds the keys once; nothing changes per keystroke.
+    func setLayout(_ id: KeyLayoutID, accents: [String: [String]]) {
+        accentMap = accents
+        guard id != layoutID else { return }
+        layoutID = id
+        layoutRows = id.rows
+        builtFor = nil
+        setNeedsLayout()
+    }
 
     static let accents: [String: [String]] = [
         "e": ["e", "é", "è", "ê", "ë", "ē"], "a": ["a", "à", "á", "â", "ä", "æ", "ã", "å"],
@@ -241,9 +259,9 @@ final class KeyGridView: UIView, UIInputViewAudioFeedback {
         func chars(_ s: [String]) -> [KeyKind] { s.map { KeyKind.char($0) } }
         switch page {
         case .letters:
-            return [chars(["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"]),
-                    chars(["a", "s", "d", "f", "g", "h", "j", "k", "l"]),
-                    [.shift] + chars(["z", "x", "c", "v", "b", "n", "m"]) + [.delete],
+            return [chars(layoutRows[0]),
+                    chars(layoutRows[1]),
+                    [.shift] + chars(layoutRows[2]) + [.delete],
                     bottomRow()]
         case .numbers:
             return [chars(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]),
@@ -298,9 +316,10 @@ final class KeyGridView: UIView, UIInputViewAudioFeedback {
             case 1:
                 widths = Array(repeating: unit, count: row.count)
             case 2:
-                let side = unit * 1.4
                 let n = CGFloat(row.count - 2)
-                let mid = page == .letters ? unit : (W - 2 * side) / n
+                // 6-7 letters: wide shift/delete; 9 letters (Dvorak): narrower keys so everything still fits
+                let side = page == .letters ? max(unit, min(unit * 1.4, (W - n * unit) / 2)) : unit * 1.4
+                let mid = page == .letters ? min(unit, (W - 2 * side) / n) : (W - 2 * side) / n
                 widths = [side] + Array(repeating: mid, count: row.count - 2) + [side]
             default:
                 let pageW = unit * 1.25, emojiW = unit * 1.15, globeW = unit * 1.1, retW = unit * 2.2
@@ -321,8 +340,8 @@ final class KeyGridView: UIView, UIInputViewAudioFeedback {
                 var slotX = x
                 if r == 2 && page == .letters {
                     if i == 0 { slotX = 0 } else if i == widths.count - 1 { slotX = W - w } else {
-                        let lettersW = CGFloat(widths.count - 2) * unit
-                        slotX = (W - lettersW) / 2 + CGFloat(i - 1) * unit
+                        let lettersW = CGFloat(widths.count - 2) * widths[1]
+                        slotX = (W - lettersW) / 2 + CGFloat(i - 1) * widths[1]
                     }
                 }
                 slots.append(CGRect(x: slotX, y: y, width: w, height: rowH))
@@ -621,7 +640,15 @@ final class KeyGridView: UIView, UIInputViewAudioFeedback {
                 }
             case .emoji:
                 delegate?.gridEmoji()
-            case .globe, .ret:
+            case .globe:
+                info.longPressTimer = Timer.scheduledTimer(withTimeInterval: 0.40, repeats: false) { [weak self] _ in
+                    guard let self = self, var cur = self.touchesInfo[ObjectIdentifier(t)] else { return }
+                    cur.globeLong = true
+                    self.touchesInfo[ObjectIdentifier(t)] = cur
+                    self.delegate?.gridFeedback()
+                    self.delegate?.gridGlobeLong()
+                }
+            case .ret:
                 break
             }
             touchesInfo[ObjectIdentifier(t)] = info
@@ -631,7 +658,7 @@ final class KeyGridView: UIView, UIInputViewAudioFeedback {
     }
 
     private func accentTimer(for t: UITouch, key k: KeyCapView, char s: String) -> Timer? {
-        guard let opts = KeyGridView.accents[s.lowercased()] else { return nil }
+        guard let opts = accentMap[s.lowercased()] else { return nil }
         return Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { [weak self] _ in
             guard let self = self, var cur = self.touchesInfo[ObjectIdentifier(t)], cur.key === k else { return }
             cur.accentShown = true
@@ -761,7 +788,7 @@ final class KeyGridView: UIView, UIInputViewAudioFeedback {
             case .ret:
                 if commit { delegate?.gridReturn() }
             case .globe:
-                if commit { delegate?.gridGlobe() }
+                if commit && !info.globeLong { delegate?.gridGlobe() }
             case .delete:
                 stopRepeat()
             default:
