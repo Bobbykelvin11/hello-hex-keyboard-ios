@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import AudioToolbox
 
 /// The text field as FieldWriter sees it.
 final class ProxyField: FieldTextProxy {
@@ -19,6 +20,8 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
     weak var grid: KeyGridView?
     let ui = HHState()
     let store = SharedStore.shared
+    /// Live Grammarly-style checker (strip above the keys). Created on first use.
+    lazy var checker: LiveChecker = LiveChecker(model: self)
 
     private let haptic = UIImpactFeedbackGenerator(style: .light)
     private var shift: ShiftState = .on
@@ -43,6 +46,11 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
         sAutoCap = store.autoCapitalize
         sDoubleSpace = store.doubleSpacePeriod
         sHaptics = store.haptics
+        sSound = store.sound
+        ui.liveCheck = store.liveChecks
+        ui.aiCheck = store.aiLiveCheck
+        checker.enabled = store.liveChecks
+        checker.aiEnabled = store.aiLiveCheck
         haptic.prepare()
         if let c = controller { store.recordKeyboardStatus(fullAccess: c.hasFullAccess) }
         syncContext()
@@ -68,6 +76,7 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
         guard let c = controller else { return }
         let dark = c.textDocumentProxy.keyboardAppearance == .dark || c.traitCollection.userInterfaceStyle == .dark
         if ui.isDark != dark { ui.isDark = dark }
+        if checker.state.dark != dark { checker.state.dark = dark }
         if ui.fullAccess != c.hasFullAccess { ui.fullAccess = c.hasFullAccess }
         grid?.apply(theme: KeyTheme(dark: dark))
         var title = "return"
@@ -94,6 +103,7 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
             haptic.impactOccurred(intensity: 0.6)
             haptic.prepare()
         }
+        if sSound { AudioServicesPlaySystemSound(1104) }   // the system key click (needs Full Access)
     }
 
     private var toastWork: DispatchWorkItem?
@@ -112,7 +122,7 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
     private var hostChangePending = false
     private var fieldAutocorrectOK = true
     private var fieldAutocapOff = false
-    private var sAutocorrect = true, sAutoCap = true, sDoubleSpace = true, sHaptics = true
+    private var sAutocorrect = true, sAutoCap = true, sDoubleSpace = true, sHaptics = true, sSound = false
     private let bgQueue = DispatchQueue(label: "hellohex.checks", qos: .userInitiated)
     private let bgEngine = GrammarEngine()
     private lazy var checks = Coalescer(work: bgQueue, deliver: .main, delay: 0.05)
@@ -211,6 +221,7 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
         }
         lastSpaceTap = now
         gridInsert(" ")
+        if !ui.promptActive { checker.learn(before: ctx) }
     }
 
     func gridDelete() {
@@ -477,7 +488,9 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
     private struct CheckResult { let preds: [String]; let corr: Int? }
 
     func scheduleCheck(delay: Double = 0.05) {
-        guard proxy != nil, ui.bar == .normal else { return }
+        guard proxy != nil else { return }
+        if !ui.promptActive { checker.textChanged(ctx, atStart: !ctx.isEmpty && ctx.utf16.count < 600, network: ui.fullAccess) }
+        guard ui.bar == .normal else { return }
         let full = ctx
         let correct = sAutocorrect && fieldAutocorrectOK
         let rej = rejected
@@ -812,6 +825,35 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
     func setHoldToTalk(_ on: Bool) { store.holdToTalk = on; ui.holdToTalk = on }
     func setReplaceField(_ on: Bool) { store.voiceReplacesField = on; ui.replaceField = on }
     func setAutocorrect(_ on: Bool) { store.autocorrect = on; ui.autocorrect = on; sAutocorrect = on }
+    func setLiveCheck(_ on: Bool) {
+        store.liveChecks = on; ui.liveCheck = on; checker.enabled = on
+        if !on { checker.clear() } else { scheduleCheck(delay: 0) }
+    }
+    func setAICheck(_ on: Bool) { store.aiLiveCheck = on; ui.aiCheck = on; checker.aiEnabled = on; if !on { checker.state.ai = nil } }
+
+    /// The text before the cursor as the keyboard knows it (no proxy read).
+    var currentContext: String { ctx }
+
+    /// Replace just one word or phrase that sits `range` (UTF-16, in the text before the cursor),
+    /// in place: hop the caret back, swap the words, hop forward again. False if the text moved on.
+    @discardableResult
+    func replaceInPlace(range r: NSRange, original: String, replacement: String) -> Bool {
+        guard let p = proxy else { return false }
+        let ns = ctx as NSString
+        guard r.location != NSNotFound, NSMaxRange(r) <= ns.length, ns.substring(with: r) == original else { return false }
+        let after = ns.length - NSMaxRange(r)
+        if after > 0 { p.adjustTextPosition(byCharacterOffset: -after) }
+        for _ in 0..<original.count { p.deleteBackward() }
+        p.insertText(replacement)
+        if after > 0 { p.adjustTextPosition(byCharacterOffset: after) }
+        ctx = ns.replacingCharacters(in: r, with: replacement)
+        lastOwnEdit = CACurrentMediaTime()
+        cachedCorrection = nil
+        lastAutocorrect = nil
+        updateAutoShift()
+        scheduleCheck(delay: 0)
+        return true
+    }
 
     /// Paste a Groq key, or the settings line copied in the HelloHex app (free Apple IDs can't share settings).
     func pasteSettings() {

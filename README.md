@@ -2,6 +2,16 @@
 
 Bobby Media Co. Free: no account, no subscription. Built as an unsigned IPA on GitHub Actions (XcodeGen + `xcodebuild CODE_SIGNING_ALLOWED=NO`).
 
+## New in 1.1.0 — type fast, with live correction
+
+- **Fast typing:** keys type on touch-down with an instant pop and a prepared haptic (optional click), rolling multi-touch never drops a letter, hold delete to repeat and speed up, swipe left on delete to remove whole words, double-space for a period, auto-capitals.
+- **Live writing check (strip above the keys):** it updates as you type. Red chips are spelling and blue chips are grammar or clarity, shown as `original → fix`. Tap a chip to swap just that word in place.
+- **Offline rules after every word:** a/an, i → I, its/it's, your/you're, there/their/they're, repeated words, capitals after a period, he don't / they was, double spaces, missing apostrophes (dont → don't), comma spacing, and common Nigerian-English phrasing rewritten as standard English (borrow me → lend me, next tomorrow → the day after tomorrow…).
+- **AI sentence check (optional):** when a sentence ends, or after a 1.2 s pause, the sentence is checked with your Groq key, or the free AI when there's no key. The result is shown as a ✨ chip and is never applied unless you tap it.
+- **Issue badge → Fix all:** tap the count to preview the whole text corrected, then tap Fix all. Undo puts it back.
+- **Next-word prediction:** after a space, from a bigram list plus words you often type next (learned on this iPhone only).
+- Turn the strip or the AI check off in the keyboard settings (long-press ✨).
+
 ## What's inside
 **Keyboard (com.bobbymedia.hellohex.keyboard)**
 - Fast typing: touch-down keys, swipe typing, autocorrect on space (backspace to undo), suggestions, emoji panel.

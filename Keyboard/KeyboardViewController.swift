@@ -6,6 +6,8 @@ final class KeyboardViewController: UIInputViewController {
     let model = HHModel()
     private let grid = KeyGridView()
     private var topHost: UIHostingController<TopArea>!
+    private var checkHost: UIHostingController<CheckStrip>!
+    private var checkHeight: NSLayoutConstraint!
     private var overlayHost: UIHostingController<OverlayView>?
     private var emojiView: EmojiKeyboardView?
     private var topHeight: NSLayoutConstraint!
@@ -16,6 +18,7 @@ final class KeyboardViewController: UIInputViewController {
     static let promptHeight: CGFloat = 46
     static let errorHeight: CGFloat = 76
     static let gridHeight: CGFloat = 228
+    static let checkStripHeight: CGFloat = 36
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -29,20 +32,33 @@ final class KeyboardViewController: UIInputViewController {
         if #available(iOS 16.4, *) { topHost.safeAreaRegions = [] }
         grid.translatesAutoresizingMaskIntoConstraints = false
 
+        checkHost = UIHostingController(rootView: CheckStrip(model: model, st: model.checker.state))
+        checkHost.view.backgroundColor = .clear
+        checkHost.view.translatesAutoresizingMaskIntoConstraints = false
+        if #available(iOS 16.4, *) { checkHost.safeAreaRegions = [] }
+
         addChild(topHost)
         view.addSubview(topHost.view)
         topHost.didMove(toParent: self)
-        view.addSubview(grid)            // above the bar so key pop-ups can overlap it
+        addChild(checkHost)
+        view.addSubview(checkHost.view)
+        checkHost.didMove(toParent: self)
+        view.addSubview(grid)            // above the bar + strip so key pop-ups can overlap them
 
         topHeight = topHost.view.heightAnchor.constraint(equalToConstant: Self.barHeight)
-        totalHeight = view.heightAnchor.constraint(equalToConstant: Self.barHeight + Self.gridHeight)
+        checkHeight = checkHost.view.heightAnchor.constraint(equalToConstant: Self.checkStripHeight)
+        totalHeight = view.heightAnchor.constraint(equalToConstant: Self.barHeight + Self.checkStripHeight + Self.gridHeight)
         totalHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             topHost.view.topAnchor.constraint(equalTo: view.topAnchor),
             topHost.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topHost.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             topHeight,
-            grid.topAnchor.constraint(equalTo: topHost.view.bottomAnchor),
+            checkHost.view.topAnchor.constraint(equalTo: topHost.view.bottomAnchor),
+            checkHost.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            checkHost.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            checkHeight,
+            grid.topAnchor.constraint(equalTo: checkHost.view.bottomAnchor),
             grid.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             grid.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             grid.heightAnchor.constraint(equalToConstant: Self.gridHeight),
@@ -54,6 +70,7 @@ final class KeyboardViewController: UIInputViewController {
         let ui = model.ui
         ui.$promptActive.removeDuplicates().sink { [weak self] _ in DispatchQueue.main.async { self?.layoutForState() } }.store(in: &subs)
         ui.$phase.removeDuplicates().sink { [weak self] _ in DispatchQueue.main.async { self?.layoutForState() } }.store(in: &subs)
+        ui.$liveCheck.removeDuplicates().sink { [weak self] _ in DispatchQueue.main.async { self?.layoutForState() } }.store(in: &subs)
         ui.$overlay.removeDuplicates().sink { [weak self] o in DispatchQueue.main.async { self?.showOverlay(o != .none) } }.store(in: &subs)
 
         NotificationCenter.default.addObserver(forName: .NSExtensionHostDidBecomeActive, object: nil, queue: .main) { [weak self] _ in
@@ -66,9 +83,12 @@ final class KeyboardViewController: UIInputViewController {
         let ui = model.ui
         var top = Self.barHeight
         if ui.promptActive { top += Self.promptHeight } else if ui.voiceError != nil { top += Self.errorHeight }
-        if topHeight.constant != top {
+        let strip: CGFloat = (ui.liveCheck && !ui.promptActive && !ui.recording && ui.voiceError == nil) ? Self.checkStripHeight : 0
+        if topHeight.constant != top || checkHeight.constant != strip {
             topHeight.constant = top
-            totalHeight.constant = top + Self.gridHeight
+            checkHeight.constant = strip
+            checkHost.view.isHidden = strip == 0
+            totalHeight.constant = top + strip + Self.gridHeight
         }
     }
 
@@ -147,6 +167,7 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillDisappear(animated)
         if model.ui.recording { model.cancelVoice() }
         model.releaseAudio()
+        DispatchQueue.global(qos: .utility).async { UserBigrams.shared.save() }
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
