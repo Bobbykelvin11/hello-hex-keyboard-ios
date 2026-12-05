@@ -2,6 +2,15 @@
 
 Bobby Media Co. Free: no account, no subscription. Built as an unsigned IPA on GitHub Actions (XcodeGen + `xcodebuild CODE_SIGNING_ALLOWED=NO`).
 
+## New in 1.2.0 — languages and layouts
+
+- **Settings › Languages** (dark screen): *Automatic* (typing follows the dictation language) or pick a typing language: English (US/UK), French, German, Spanish, Portuguese, Italian, Dutch.
+- **Layout** per language: QWERTY, AZERTY, QWERTZ, Dvorak, Colemak, QWERTY + ñ (Spanish) and QZERTY (Italian). Defaults: English, Spanish, Portuguese, Italian and Dutch use QWERTY; French AZERTY; German QWERTZ.
+- Long-press accents (é, ü, ñ, ç, ß, ¿ …), the spelling dictionary, autocorrect and predictions follow the language. English keeps the full live check (including Nigerian English → standard English); other languages get spelling only.
+- **Quick switch in the keyboard:** long-press the globe key, or tap ✨ › the keyboard chip. Pick Automatic, a language, or a layout.
+- Dictation language can be changed too (non-English dictation uses Apple speech and keeps your words as spoken).
+- Free Apple ID installs can't share settings: tap *Copy for keyboard* in the app, then long-press ✨ › Paste in the keyboard. Switching inside the keyboard needs no paste.
+
 ## New in 1.1.0 — type fast, with live correction
 
 - **Fast typing:** keys type on touch-down with an instant pop and a prepared haptic (optional click), rolling multi-touch never drops a letter, hold delete to repeat and speed up, swipe left on delete to remove whole words, double-space for a period, auto-capitals.

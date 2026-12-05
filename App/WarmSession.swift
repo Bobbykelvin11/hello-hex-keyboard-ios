@@ -220,7 +220,7 @@ final class WarmSession: ObservableObject {
         defer { try? FileManager.default.removeItem(at: url) }
 
         let custom = SharedStore.shared.voiceCorrections + SharedStore.shared.voiceMemory.corrections
-        let useWhisper = (UserDefaults.standard.string(forKey: "voiceEngine") ?? "whisper") == "whisper"
+        let useWhisper = (UserDefaults.standard.string(forKey: "voiceEngine") ?? "whisper") == "whisper" && SharedStore.shared.dictationLanguage.isEnglish
         var raw = ""
         var used = "Apple speech"
         if useWhisper, let t = try? await WhisperEngine.shared.transcribe(url), !t.isEmpty {
