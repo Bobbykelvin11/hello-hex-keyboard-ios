@@ -26,6 +26,12 @@ extension SharedStore {
         set { defaults.set(newValue, forKey: "hh.holdToTalk") }
     }
 
+    /// Live writing check: an optional AI look at the sentence you just finished (never auto-applied).
+    var aiLiveCheck: Bool {
+        get { defaults.object(forKey: "hh.aiLiveCheck") == nil ? true : defaults.bool(forKey: "hh.aiLiveCheck") }
+        set { defaults.set(newValue, forKey: "hh.aiLiveCheck") }
+    }
+
     /// Translate what I say: "" = off, else the target language.
     var voiceTranslate: String {
         get { defaults.string(forKey: "hh.voiceTranslate") ?? "" }

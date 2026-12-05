@@ -433,6 +433,7 @@ struct OverlayView: View {
             switch ui.overlay {
             case .history: HistoryPanel(model: model, ui: ui)
             case .settings: SettingsPanel(model: model, ui: ui)
+            case .fixAll: FixAllPanel(model: model, st: model.checker.state)
             case .none: EmptyView()
             }
         }
@@ -525,6 +526,8 @@ struct SettingsPanel: View {
                         toggle("Hold Hex key to talk", ui.holdToTalk) { model.setHoldToTalk($0) }
                         toggle("Voice replaces the whole field", ui.replaceField) { model.setReplaceField($0) }
                         toggle("Autocorrect on space", ui.autocorrect) { model.setAutocorrect($0) }
+                        toggle("Live writing check", ui.liveCheck) { model.setLiveCheck($0) }
+                        toggle("AI check of each sentence", ui.aiCheck) { model.setAICheck($0) }
                         HStack {
                             Text("Translate what I say").font(.system(size: 14))
                             Spacer()
@@ -557,5 +560,132 @@ struct SettingsPanel: View {
         Toggle(isOn: Binding(get: { on }, set: set)) { Text(title).font(.system(size: 14)) }
             .tint(HHColors.accent)
             .padding(.horizontal, 12).padding(.vertical, 6)
+    }
+}
+
+// MARK: Live writing check (strip above the keys)
+
+struct CheckColors {
+    static let spelling = Color(red: 0.89, green: 0.22, blue: 0.27)
+    static let grammar = HHColors.accent
+    static let good = Color(red: 0.13, green: 0.68, blue: 0.42)
+    static func color(_ i: LiveIssue) -> Color { i.fromAI ? HHColors.violet : (i.isSpelling ? spelling : grammar) }
+}
+
+struct CheckStrip: View {
+    let model: HHModel
+    @ObservedObject var st: CheckState
+    var body: some View {
+        let c = HHColors(dark: st.dark)
+        let all = st.all
+        HStack(spacing: 6) {
+            Button { model.checker.openFixAll() } label: {
+                ZStack {
+                    Circle().fill(all.isEmpty ? CheckColors.good : (all.contains { $0.isSpelling } ? CheckColors.spelling : CheckColors.grammar))
+                    if all.isEmpty {
+                        Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).foregroundColor(.white)
+                    } else {
+                        Text("\(all.count)").font(.system(size: 12, weight: .bold)).foregroundColor(.white)
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(all.isEmpty ? "No issues. Fix all" : "\(all.count) issues. Fix all")
+            if all.isEmpty {
+                Text(st.aiBusy ? "Checking your sentence…" : "Looks good. Keep typing.")
+                    .font(.system(size: 12, weight: .medium)).foregroundColor(c.sub).lineLimit(1)
+                Spacer(minLength: 0)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(all.enumerated()), id: \.element.id) { idx, iss in
+                            IssueChip(issue: iss, best: idx == 0, dark: st.dark) { model.checker.apply(iss) }
+                        }
+                    }
+                }
+            }
+            if st.aiBusy {
+                Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold)).foregroundColor(HHColors.violet)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(c.tray)
+    }
+}
+
+struct IssueChip: View {
+    let issue: LiveIssue
+    let best: Bool
+    let dark: Bool
+    let tap: () -> Void
+    var body: some View {
+        let c = HHColors(dark: dark)
+        let col = CheckColors.color(issue)
+        Button(action: tap) {
+            HStack(spacing: 4) {
+                if issue.fromAI {
+                    Image(systemName: "sparkles").font(.system(size: 10, weight: .bold)).foregroundColor(col)
+                    Text(issue.replacement).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.head)
+                        .frame(maxWidth: 230, alignment: .leading)
+                } else {
+                    Text(issue.original.trimmingCharacters(in: .whitespaces).isEmpty ? "space" : issue.original)
+                        .font(.system(size: 13)).strikethrough(true, color: col).foregroundColor(c.sub).lineLimit(1)
+                        .frame(maxWidth: 110)
+                    Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundColor(col)
+                    Text(issue.replacement.trimmingCharacters(in: .whitespaces).isEmpty ? "one space" : issue.replacement)
+                        .font(.system(size: 13, weight: .bold)).foregroundColor(best ? col : c.text).lineLimit(1)
+                        .frame(maxWidth: 150)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Capsule().fill(best ? col.opacity(dark ? 0.28 : 0.13) : c.chip))
+            .overlay(Capsule().stroke(best ? col.opacity(0.75) : c.line, lineWidth: best ? 1.2 : 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(issue.message): \(issue.original) to \(issue.replacement)")
+    }
+}
+
+struct FixAllPanel: View {
+    let model: HHModel
+    @ObservedObject var st: CheckState
+    var body: some View {
+        let c = HHColors(dark: st.dark)
+        VStack(spacing: 8) {
+            PanelHeader(title: "Fix all", model: model, dark: st.dark)
+            if st.fixBusy {
+                Spacer()
+                ProgressView()
+                Text("Checking the whole text…").font(.system(size: 13)).foregroundColor(c.sub)
+                Spacer()
+            } else {
+                ScrollView {
+                    Text(st.fixResult.isEmpty ? st.fixOriginal : st.fixResult)
+                        .font(.system(size: 14))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                }
+                .background(RoundedRectangle(cornerRadius: 12).fill(c.chip))
+                .padding(.horizontal, 10)
+                HStack(spacing: 8) {
+                    Button { model.closeOverlay() } label: {
+                        Text("Cancel").font(.system(size: 14, weight: .semibold))
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(c.chip))
+                    }
+                    Button { model.checker.confirmFixAll() } label: {
+                        Label(st.fixResult == st.fixOriginal ? "Looks good" : "Fix all", systemImage: "checkmark.seal.fill")
+                            .font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(HHColors.orb))
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 10).padding(.bottom, 8)
+            }
+        }
     }
 }

@@ -5,7 +5,7 @@ import UIKit
 enum BarMode: Equatable { case normal, tools, tones, languages, voiceStyles }
 
 /// What covers the keys (nil = keys).
-enum KeyOverlay: Equatable { case none, history, settings }
+enum KeyOverlay: Equatable { case none, history, settings, fixAll }
 
 enum PromptKind: Equatable { case ask, write, replyWith }
 
@@ -98,6 +98,8 @@ final class HHState: ObservableObject {
     @Published var holdToTalk = true
     @Published var replaceField = true
     @Published var autocorrect = true
+    @Published var liveCheck = true
+    @Published var aiCheck = true
     @Published var history: [VoiceEntry] = []
 
     var recording: Bool {
@@ -125,4 +127,21 @@ final class HHState: ObservableObject {
         holding = false
         viaWarm = false
     }
+}
+
+/// The live writing-check strip (its own object so a check result never re-renders the bar or keys).
+final class CheckState: ObservableObject {
+    @Published var issues: [LiveIssue] = []
+    @Published var ai: LiveIssue?
+    @Published var aiBusy = false
+    @Published var dark = false
+    @Published var visible = true
+    // Fix all card
+    @Published var fixBusy = false
+    @Published var fixOriginal = ""
+    @Published var fixResult = ""
+    @Published var fixSelected = false
+
+    var all: [LiveIssue] { ai.map { issues + [$0] } ?? issues }
+    var count: Int { issues.count + (ai == nil ? 0 : 1) }
 }
