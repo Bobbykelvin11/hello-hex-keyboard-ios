@@ -1,0 +1,123 @@
+name: build-ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  ipa:
+    name: Build unsigned iOS IPA
+    runs-on: macos-15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode (newest, for Apple Foundation Models SDK)
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | tail -1)
+          if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | tail -1); fi
+          if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode_16*.app | tail -1); fi
+          echo "Using $XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK: $SDK"
+          if [ -d "$SDK/System/Library/Frameworks/FoundationModels.framework" ]; then
+            echo "FM_LDFLAGS=-weak_framework FoundationModels" >> "$GITHUB_ENV"
+            echo "FoundationModels SDK present -> weak linking"
+          else
+            echo "FM_LDFLAGS=" >> "$GITHUB_ENV"
+            echo "FoundationModels SDK absent -> on-device AI compiled out"
+          fi
+
+      - name: Unit tests (dictation, autocorrect, live autocorrect, AI reply)
+        run: swift test 2>&1 | tail -40; test ${PIPESTATUS[0]} -eq 0
+
+      - name: Generate AppIcon
+        run: |
+          python3 -m venv "$RUNNER_TEMP/icon-venv"
+          "$RUNNER_TEMP/icon-venv/bin/pip" install --quiet pillow
+          "$RUNNER_TEMP/icon-venv/bin/python" scripts/generate_icon.py
+
+      - name: Install XcodeGen
+        run: brew install xcodegen || brew upgrade xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Archive iOS (unsigned)
+        run: |
+          xcodebuild archive -project HelloHex.xcodeproj -scheme HelloHex \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/HelloHex.xcarchive" \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            'OTHER_LDFLAGS=$(inherited) '"$FM_LDFLAGS" \
+            > archive-ios.log 2>&1 || { echo "::group::errors"; grep -E "error:" archive-ios.log | sort -u | head -150; echo "::endgroup::"; tail -60 archive-ios.log; exit 1; }
+          grep -E "error:|warning:" archive-ios.log | grep -v "deprecated" | sort -u | head -60 || true
+          tail -5 archive-ios.log
+
+      - name: Verify bundle
+        run: |
+          set -e
+          APP=$(find "$RUNNER_TEMP/HelloHex.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -1)
+          APPEX="$APP/PlugIns/HelloHexKeyboard.appex"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          test -d "$APPEX"
+          plutil -lint "$APP/Info.plist" "$APPEX/Info.plist"
+          plutil -p "$APPEX/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$APPEX/Info.plist" | grep -q com.apple.keyboard-service
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionAttributes:RequestsOpenAccess" "$APPEX/Info.plist" | grep -q true
+          if strings "$APPEX/HelloHexKeyboard" | grep -q "WhisperKit"; then
+            echo "WhisperKit leaked into the keyboard extension"; exit 1
+          fi
+          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$APP/Info.plist" | grep -q audio
+          ls -la "$APP/Frameworks" 2>/dev/null || true
+          for BIN in "$APP/HelloHex" "$APPEX/HelloHexKeyboard"; do
+            echo "== $BIN"
+            otool -L "$BIN"
+            if otool -l "$BIN" | awk '/cmd LC_LOAD_DYLIB$/{getline; getline; print}' | grep -q FoundationModels; then
+              echo "FoundationModels is strongly linked - would crash before iOS 26"; exit 1
+            fi
+          done
+
+      - name: Ad-hoc sign with entitlements (so sideloaders see the App Group)
+        run: |
+          set -e
+          APPEX="$APP/PlugIns/HelloHexKeyboard.appex"
+          codesign -f -s - --entitlements Keyboard/Keyboard.entitlements "$APPEX"
+          codesign -f -s - --entitlements App/HelloHex.entitlements "$APP"
+          codesign -d --entitlements - "$APP" || true
+
+      - name: Package IPA
+        run: |
+          set -e
+          mkdir -p ipa/Payload
+          cp -R "$APP" ipa/Payload/
+          cd ipa
+          zip -qry ../HelloHex.ipa Payload
+          cd ..
+          ls -lh HelloHex.ipa
+          unzip -l HelloHex.ipa | head -40
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: HelloHex-ipa
+          path: HelloHex.ipa
+          if-no-files-found: error
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa-build-logs
+          path: "*.log"
+          if-no-files-found: ignore
