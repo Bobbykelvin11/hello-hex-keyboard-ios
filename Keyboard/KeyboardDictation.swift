@@ -85,6 +85,14 @@ final class KeyboardDictation {
     private var stopped = false
     private var finished = false
     private var completion: ((String) -> Void)?
+    /// Whisper mode (1.3.0): the audio is also saved to a file (16 kHz mono) so Groq Whisper can transcribe it.
+    /// Apple speech still runs for live words and as the fallback, but it is optional.
+    var whisperMode = false
+    private(set) var recording: PCMRecording?
+    static let whisperSilenceAfterSpeech: CFTimeInterval = 120
+    static let whisperSilenceNoSpeech: CFTimeInterval = 20
+    static let maxRecordSeconds: CFTimeInterval = 20 * 60
+    private var startedClock: CFTimeInterval = 0
     private var lastLevel: CFTimeInterval = 0
     private(set) var log: [String] = []
     /// Pidgin phrases, My words, My Voice and the personal dictionary help the recognizer.
@@ -143,10 +151,14 @@ final class KeyboardDictation {
     private func startSilenceWatch() {
         silenceTimer?.invalidate()
         lastVoiceAt = CACurrentMediaTime()
+        startedClock = lastVoiceAt
         silenceTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self = self, !self.stopped, !self.finished else { return }
             let quiet = CACurrentMediaTime() - self.lastVoiceAt
-            if quiet > (self.heardSpeech ? Self.silenceAfterSpeech : Self.silenceNoSpeech) {
+            let after = self.whisperMode ? Self.whisperSilenceAfterSpeech : Self.silenceAfterSpeech
+            let none = self.whisperMode ? Self.whisperSilenceNoSpeech : Self.silenceNoSpeech
+            let tooLong = self.whisperMode && CACurrentMediaTime() - self.startedClock > Self.maxRecordSeconds
+            if tooLong || quiet > (self.heardSpeech ? after : none) {
                 self.note("Auto-stop after \(Int(quiet)) s of silence")
                 self.silenceTimer?.invalidate()
                 self.stop { [weak self] text in self?.completionPassthrough(text) }
@@ -186,6 +198,12 @@ final class KeyboardDictation {
         note("Step 1 Full Access: yes")
         let status = SFSpeechRecognizer.authorizationStatus()
         note("Step 2 Speech permission: \(Self.name(status))")
+        if whisperMode {
+            note("Whisper mode: recording to a 16 kHz mono file; Apple speech is optional (live words + fallback)")
+            recording = PCMRecording()
+            checkMic()
+            return
+        }
         switch status {
         case .authorized:
             checkMic()
@@ -254,7 +272,17 @@ final class KeyboardDictation {
 
     private func begin() {
         guard !stopped else { return }
+        if whisperMode && SFSpeechRecognizer.authorizationStatus() != .authorized {
+            note("Step 4 Apple speech not allowed: recording only (Whisper)")
+            startWebCapture()
+            return
+        }
         var rec = Self.preferredRecognizer()
+        if whisperMode && (rec == nil || rec?.isAvailable == false) {
+            note("Step 4 No Apple recognizer: recording only (Whisper)")
+            startWebCapture()
+            return
+        }
         if rec == nil || rec?.isAvailable == false, let alt = SFSpeechRecognizer(locale: Locale.current), alt.isAvailable { rec = alt }
         guard let r = rec else {
             note("Step 4 Recognizer: none for en-NG, en-US or \(Locale.current.identifier)")
@@ -375,6 +403,7 @@ final class KeyboardDictation {
                 quietSamples = 0
             }
         }
+        recording?.append(data)
         data.withUnsafeBytes { raw in
             let p = raw.bindMemory(to: Int16.self)
             if samples.count + frames <= maxSamples { samples.append(contentsOf: p) }
@@ -496,19 +525,41 @@ final class KeyboardDictation {
         capture.stop()
         stopEngine()
         request?.endAudio()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.complete() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (whisperMode ? 0.6 : 1.2)) { [weak self] in self?.complete() }
+    }
+
+    /// The saved recording (Whisper mode). The caller owns it and must call `remove()` when done.
+    func takeRecording() -> PCMRecording? {
+        let r = recording
+        recording = nil
+        return r
     }
 
     func cancel() {
         stopped = true
         finished = true
         completion = nil
+        recording?.remove()
+        recording = nil
         cleanup()
     }
 
     private func complete() {
         guard !finished, urlTask == nil else { return }
         let text = fullText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if whisperMode {
+            // Whisper transcribes the saved file; the Apple text (maybe empty) is only the fallback.
+            if !receivedAudio || (recording?.sampleCount ?? 0) < Int(WebAudioCapture.sampleRate / 2) {
+                note("No audio reached the keyboard")
+                fail(.failed(summary: "No sound reached the keyboard. Check the details below, then open HelloHex > Setup > Mic diagnostics.", detail: details))
+                return
+            }
+            finished = true
+            cleanup()
+            completion?(text)
+            completion = nil
+            return
+        }
         if text.isEmpty {
             if samples.count > Int(WebAudioCapture.sampleRate / 2) {
                 transcribeFile()
@@ -598,6 +649,8 @@ final class KeyboardDictation {
         guard !finished else { return }
         finished = true
         stopped = true
+        recording?.remove()
+        recording = nil
         cleanup()
         onError?(e)
     }

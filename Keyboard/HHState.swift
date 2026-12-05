@@ -93,6 +93,10 @@ final class HHState: ObservableObject {
     @Published var liveText = ""
     @Published var holding = false
     @Published var viaWarm = false
+    /// "Whisper" or "Apple": which engine is (or was) doing the voice typing. Cleared with the Undo chip.
+    @Published var engineBadge = ""
+    /// What the keyboard is doing after you tap ✓ ("Transcribing…", "Polishing…").
+    @Published var finishNote = ""
     @Published var style: VoiceStyle = .polished
     @Published var voiceTranslate = ""
     @Published var holdToTalk = true
@@ -131,6 +135,7 @@ final class HHState: ObservableObject {
         liveText = ""
         holding = false
         viaWarm = false
+        finishNote = ""
     }
 }
 

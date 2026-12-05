@@ -658,6 +658,7 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
 
     func clearUndo() {
         undoOriginal = nil
+        if !ui.engineBadge.isEmpty, !ui.recording { ui.engineBadge = "" }
         if ui.undoVisible { ui.undoVisible = false }
         if ui.canAgain { ui.canAgain = false }
     }
@@ -996,12 +997,15 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
             return
         }
         if store.micCaptureBroken { startWarmVoice(); return }
+        let plan = store.speechPlan(fullAccess: c.hasFullAccess)
+        ui.engineBadge = plan.plan == .whisper ? "Whisper" : "Apple"
         ui.phase = .starting
         c.layoutForState()
         // The hidden web view + speech are created only now, on the first mic tap — never at launch.
         let cap: WebAudioCapture
         if let existing = webCapture { cap = existing } else { cap = WebAudioCapture(); webCapture = cap }
         let d = KeyboardDictation(capture: cap, host: c.view)
+        d.whisperMode = plan.plan == .whisper
         dictation = d
         let state = ui
         let before = proxy?.documentContextBeforeInput ?? ""
@@ -1026,15 +1030,20 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
             state.phase = .error(e)
             self.controller?.layoutForState()
         }
-        d.onAutoFinish { [weak self] text in self?.voiceFinished(text) }
+        d.onAutoFinish { [weak self, weak d] text in self?.dictationDone(d, text) }
         d.start()
+    }
+
+    /// Recording stopped (✓ or auto-stop): Whisper transcribes the saved file, otherwise Apple's text is used.
+    private func dictationDone(_ d: KeyboardDictation?, _ text: String) {
+        if let d = d, d.whisperMode, let rec = d.takeRecording() { whisperFinished(rec, appleText: text) } else { voiceFinished(text) }
     }
 
     func finishVoice() {
         if warmState != .idle { stopWarmRecording(); return }
         guard let d = dictation else { ui.resetVoice(); controller?.layoutForState(); return }
         ui.phase = .finishing
-        d.stop { [weak self] text in self?.voiceFinished(text) }
+        d.stop { [weak self, weak d] text in self?.dictationDone(d, text) }
     }
 
     func cancelVoice() {
@@ -1046,6 +1055,10 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
         }
         dictation?.cancel()
         dictation = nil
+        voiceGen &+= 1
+        voiceTask?.cancel()
+        voiceTask = nil
+        ui.engineBadge = ""
         ui.resetVoice()
         resetLive()
         controller?.layoutForState()
@@ -1104,6 +1117,71 @@ final class HHModel: KeyGridDelegate, EmojiPanelDelegate {
         if !add.isEmpty { p.insertText(add) }
         liveWritten = text
         lastOwnEdit = CACurrentMediaTime()
+    }
+
+    private var voiceGen = 0
+    private var voiceTask: Task<Void, Never>?
+
+    /// Whisper path: recording file -> Groq Whisper (chunked if long) -> Grok-style polish -> field.
+    /// Any failure (no network, rate limit, bad key) falls back to what Apple heard while you talked.
+    private func whisperFinished(_ rec: PCMRecording, appleText: String) {
+        dictation = nil
+        voiceGen &+= 1
+        let gen = voiceGen
+        let apple = appleText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allow = controller?.hasFullAccess ?? false
+        let style = store.voiceStyle
+        let translate = store.voiceTranslate
+        let state = ui
+        state.phase = .finishing
+        state.engineBadge = "Whisper"
+        state.finishNote = rec.seconds > 90 ? "Transcribing \(Int(rec.seconds / 60) + 1) min…" : "Transcribing…"
+        voiceTask = Task { [weak self] in
+            var spoken: String?
+            var why = ""
+            do {
+                let t = try await GroqVoice.transcribe(rec) { i, n in
+                    if n > 1 { DispatchQueue.main.async { state.finishNote = "Transcribing part \(i + 1) of \(n)…" } }
+                }
+                spoken = t.text
+            } catch {
+                why = (error as? GroqSpeechError)?.short ?? "error"
+            }
+            rec.remove()
+            guard !Task.isCancelled else { return }
+            let whyText = why
+            if let w = spoken {
+                await MainActor.run { state.finishNote = "Polishing…" }
+                let r = await HexVoiceAI.finishWhisper(w, style: style, translate: translate, allowNetwork: allow)
+                await MainActor.run {
+                    guard let self = self, self.voiceGen == gen else { return }
+                    let final = r.text.isEmpty ? w : r.text
+                    self.placeVoiceText(final, raw: w)
+                    self.store.addVoiceHistory(raw: w, text: final, style: style)
+                    self.store.updateVoiceMemory { $0.noteUsed(final) }
+                    self.resetLive()
+                    self.ui.resetVoice()
+                    self.ui.engineBadge = "Whisper"
+                    self.controller?.layoutForState()
+                }
+            } else {
+                await MainActor.run {
+                    guard let self = self, self.voiceGen == gen else { return }
+                    if apple.isEmpty {
+                        self.resetLive()
+                        self.ui.engineBadge = ""
+                        self.ui.resetVoice()
+                        self.controller?.layoutForState()
+                        self.showToast("Whisper failed (\(whyText)) and Apple heard nothing — try again", seconds: 4)
+                    } else {
+                        self.ui.engineBadge = "Apple"
+                        self.ui.finishNote = "Whisper \(whyText): using Apple…"
+                        self.voiceFinished(apple)
+                        self.ui.engineBadge = "Apple"
+                    }
+                }
+            }
+        }
     }
 
     private func voiceFinished(_ text: String) {

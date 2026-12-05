@@ -155,6 +155,7 @@ struct NormalBar: View {
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)
+                if !ui.engineBadge.isEmpty { EngineBadge(text: ui.engineBadge, dark: ui.isDark).padding(.trailing, 6) }
             } else {
                 HStack(spacing: 0) {
                     ForEach(0..<3, id: \.self) { i in
@@ -206,8 +207,9 @@ struct RecordingBar: View {
             if ui.phase == .finishing {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text(ui.style == .verbatim ? "Adding punctuation…" : "Writing it \(ui.style.title.lowercased())…")
-                        .font(.system(size: 14, weight: .semibold)).foregroundColor(c.sub)
+                    Text(!ui.finishNote.isEmpty ? ui.finishNote : (ui.style == .verbatim ? "Adding punctuation…" : "Writing it \(ui.style.title.lowercased())…"))
+                        .font(.system(size: 14, weight: .semibold)).foregroundColor(c.sub).lineLimit(1).minimumScaleFactor(0.8)
+                    if !ui.engineBadge.isEmpty { EngineBadge(text: ui.engineBadge, dark: ui.isDark) }
                 }
                 .frame(maxWidth: .infinity)
             } else {
@@ -222,6 +224,7 @@ struct RecordingBar: View {
                     } else {
                         Text(ui.viaWarm ? "Connecting…" : "Starting…").font(.system(size: 13)).foregroundColor(c.sub)
                     }
+                    if !ui.engineBadge.isEmpty { EngineBadge(text: ui.engineBadge, dark: ui.isDark) }
                     if ui.holding { Text("Release to finish").font(.system(size: 11, weight: .semibold)).foregroundColor(c.sub) }
                 }
                 .frame(maxWidth: .infinity)
@@ -233,6 +236,20 @@ struct RecordingBar: View {
             .buttonStyle(.plain)
             .padding(.trailing, 6)
         }
+    }
+}
+
+/// Small "Whisper" / "Apple" tag: which engine wrote the dictation.
+struct EngineBadge: View {
+    let text: String
+    let dark: Bool
+    var body: some View {
+        let c = HHColors(dark: dark)
+        Text(text)
+            .font(.system(size: 10, weight: .bold)).foregroundColor(c.sub)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Capsule().fill(c.chip))
+            .accessibilityLabel("Voice engine: \(text)")
     }
 }
 
