@@ -1,0 +1,111 @@
+import Foundation
+
+/// One dictation kept in History (newest first).
+struct VoiceEntry: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var date = Date()
+    var raw: String
+    var text: String
+    var style: String
+}
+
+/// HelloHex-only settings on top of the shared store.
+extension SharedStore {
+    var voiceStyle: VoiceStyle {
+        get { VoiceStyle(rawValue: defaults.string(forKey: "hh.voiceStyle") ?? "") ?? .polished }
+        set {
+            defaults.set(newValue.rawValue, forKey: "hh.voiceStyle")
+            // keep the older engine flag in step: As said = keep words, anything else = clean English
+            voiceMode = newValue == .verbatim ? .nigerian : .cleanEnglish
+        }
+    }
+
+    /// Push-to-talk: hold the Hex key, talk, let go. Tap still toggles recording.
+    var holdToTalk: Bool {
+        get { defaults.object(forKey: "hh.holdToTalk") == nil ? true : defaults.bool(forKey: "hh.holdToTalk") }
+        set { defaults.set(newValue, forKey: "hh.holdToTalk") }
+    }
+
+    /// Translate what I say: "" = off, else the target language.
+    var voiceTranslate: String {
+        get { defaults.string(forKey: "hh.voiceTranslate") ?? "" }
+        set { defaults.set(newValue, forKey: "hh.voiceTranslate") }
+    }
+
+    var voiceHistory: [VoiceEntry] {
+        get {
+            guard let d = defaults.data(forKey: "hh.voiceHistory"),
+                  let a = try? JSONDecoder().decode([VoiceEntry].self, from: d) else { return [] }
+            return a
+        }
+        set { defaults.set(try? JSONEncoder().encode(Array(newValue.prefix(100))), forKey: "hh.voiceHistory") }
+    }
+
+    func addVoiceHistory(raw: String, text: String, style: VoiceStyle) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        var h = voiceHistory
+        h.insert(VoiceEntry(raw: raw, text: t, style: style.rawValue), at: 0)
+        voiceHistory = h
+    }
+
+    func clearVoiceHistory() { defaults.removeObject(forKey: "hh.voiceHistory") }
+
+    var onboarded: Bool {
+        get { defaults.bool(forKey: "hh.onboarded") }
+        set { defaults.set(newValue, forKey: "hh.onboarded") }
+    }
+}
+
+/// Free Apple ID sideloads strip App Groups, so the app and the keyboard can't share settings.
+/// The app copies one line ("HELLOHEX1:" + base64 JSON) and the keyboard pastes it: key, word list, style.
+enum SettingsBridge {
+    static let prefix = "HELLOHEX1:"
+
+    struct Payload: Codable, Equatable {
+        var apiKey: String
+        var model: String
+        var style: String
+        var words: [VoiceCorrection]
+        var vocab: [String]
+        var replaceField: Bool
+        var translate: String
+    }
+
+    static func encode(_ p: Payload) -> String {
+        let data = (try? JSONEncoder().encode(p)) ?? Data()
+        return prefix + data.base64EncodedString()
+    }
+
+    static func decode(_ s: String) -> Payload? {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.hasPrefix(prefix), let d = Data(base64Encoded: String(t.dropFirst(prefix.count))) else { return nil }
+        return try? JSONDecoder().decode(Payload.self, from: d)
+    }
+
+    static func export(_ s: SharedStore) -> String {
+        encode(Payload(apiKey: s.apiKey, model: s.model, style: s.voiceStyle.rawValue, words: s.voiceCorrections,
+                       vocab: s.voiceVocab, replaceField: s.voiceReplacesField, translate: s.voiceTranslate))
+    }
+
+    /// Returns a short summary of what was imported, or nil if the text isn't a HelloHex settings line / key.
+    @discardableResult
+    static func importText(_ text: String, into s: SharedStore) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let p = decode(t) {
+            if !p.apiKey.isEmpty { s.apiKey = p.apiKey }
+            if !p.model.isEmpty { s.model = p.model }
+            if let st = VoiceStyle(rawValue: p.style) { s.voiceStyle = st }
+            s.voiceCorrections = p.words
+            s.voiceVocab = p.vocab
+            s.voiceReplacesField = p.replaceField
+            s.voiceTranslate = p.translate
+            return "Settings imported: \(p.words.count) words" + (p.apiKey.isEmpty ? "" : ", AI key")
+        }
+        if t.hasPrefix("gsk_") || t.hasPrefix("sk-") || t.hasPrefix("sk_") {
+            s.apiKey = t
+            return "AI key saved"
+        }
+        return nil
+    }
+}
