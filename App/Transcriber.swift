@@ -46,9 +46,17 @@ final class Transcriber: ObservableObject {
         let custom = s.voiceCorrections + s.voiceMemory.corrections
         var raw = ""
         var engine = "Apple speech"
+        var viaGroq = false
+        // Whisper through the user's free Groq key first (when chosen and a gsk_ key exists); anything else falls back below
+        if s.speechPlan(fullAccess: true).plan == .whisper,
+           let g = try? await GroqVoice.transcribe(file: url, store: s), !g.text.isEmpty {
+            raw = g.text
+            engine = "Whisper (Groq \(g.model))"
+            viaGroq = true
+        }
         // the Whisper models are English only: other dictation languages use Apple speech
         let useWhisper = (UserDefaults.standard.string(forKey: "voiceEngine") ?? "whisper") == "whisper" && s.dictationLanguage.isEnglish
-        if useWhisper, let t = try? await WhisperEngine.shared.transcribe(url), !t.isEmpty {
+        if raw.isEmpty, useWhisper, let t = try? await WhisperEngine.shared.transcribe(url), !t.isEmpty {
             raw = VoiceText.cleanWhisper(t)
             engine = "Whisper \(WhisperEngine.shared.model)"
         }
@@ -61,7 +69,14 @@ final class Transcriber: ObservableObject {
             return ("", "", engine)
         }
         status = "Writing it \(style.title.lowercased())…"
-        let text = await HexVoiceAI.process(raw, style: style, translate: translate, allowNetwork: true)
+        let text: String
+        if viaGroq {
+            let r = await HexVoiceAI.finishWhisper(raw, style: style, translate: translate, allowNetwork: true)
+            text = r.text
+            if r.polished { engine += " + Grok-style polish" }
+        } else {
+            text = await HexVoiceAI.process(raw, style: style, translate: translate, allowNetwork: true)
+        }
         status = ""
         return (raw, text.isEmpty ? raw : text, engine)
     }

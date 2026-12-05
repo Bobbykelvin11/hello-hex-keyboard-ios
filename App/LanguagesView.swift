@@ -47,8 +47,9 @@ struct LanguagesView: View {
                     .padding(.horizontal, 14).padding(.vertical, 8)
                 }
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(card))
+                note("Whisper voice typing (free Groq key) uses this language, or detects it by itself if you turn on Auto-detect in the Voice tab. Apple speech uses it too.")
                 if !dictation.isEnglish {
-                    note("Dictation in \(dictation.name) uses Apple speech and keeps your words as spoken. The Whisper models and the Pidgin and style clean-up are English only.")
+                    note("Dictation in \(dictation.name) keeps your words as spoken. The Pidgin and style clean-up are English only.")
                 }
 
                 header("Typing language")

@@ -223,7 +223,14 @@ final class WarmSession: ObservableObject {
         let useWhisper = (UserDefaults.standard.string(forKey: "voiceEngine") ?? "whisper") == "whisper" && SharedStore.shared.dictationLanguage.isEnglish
         var raw = ""
         var used = "Apple speech"
-        if useWhisper, let t = try? await WhisperEngine.shared.transcribe(url), !t.isEmpty {
+        var viaGroq = false
+        let st = SharedStore.shared
+        if st.speechPlan(fullAccess: true).plan == .whisper,
+           let g = try? await GroqVoice.transcribe(file: url, store: st), !g.text.isEmpty {
+            raw = g.text
+            used = "Whisper (Groq)"
+            viaGroq = true
+        } else if useWhisper, let t = try? await WhisperEngine.shared.transcribe(url), !t.isEmpty {
             raw = t
             used = "Whisper \(WhisperEngine.shared.model)"
         } else {
@@ -236,7 +243,9 @@ final class WarmSession: ObservableObject {
             return
         }
         let style = SharedStore.shared.voiceStyle
-        let final = await HexVoiceAI.process(raw, style: style, translate: SharedStore.shared.voiceTranslate, allowNetwork: true)
+        let final = viaGroq
+            ? await HexVoiceAI.finishWhisper(raw, style: style, translate: SharedStore.shared.voiceTranslate, allowNetwork: true).text
+            : await HexVoiceAI.process(raw, style: style, translate: SharedStore.shared.voiceTranslate, allowNetwork: true)
         guard !final.isEmpty else { working = false; WarmBridge.post("empty"); return }
 
         SharedStore.shared.addVoiceHistory(raw: raw, text: final, style: style)
