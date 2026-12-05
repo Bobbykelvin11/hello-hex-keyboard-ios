@@ -2,6 +2,15 @@
 
 Bobby Media Co. Free: no account, no subscription. Built as an unsigned IPA on GitHub Actions (XcodeGen + `xcodebuild CODE_SIGNING_ALLOWED=NO`).
 
+## New in 1.3.0 — Whisper voice typing (free)
+
+- **Talk freely, even for minutes.** The Hex key records inside the keyboard (16 kHz mono, saved to a temporary file), with a live waveform, a timer, ✓ and ✕. Nothing bounces to the app. If your iPhone refuses the keyboard mic, the warm-session fallback still works.
+- **Whisper through your own free Groq key** (`gsk_…`, get one at console.groq.com/keys): `whisper-large-v3-turbo`, falling back to `whisper-large-v3`. A Nigerian-names and Pidgin prompt hint and the Languages setting (or auto-detect) go with each request. Recordings over 10 minutes are cut at a pause and sent in order.
+- **Grok-style polish** with Groq chat (`llama-3.3-70b-versatile`, then `llama-3.1-8b-instant`): keeps your meaning and voice, fixes grammar, removes fillers and false starts, handles "no wait, I mean…", applies "new line" / "new paragraph" and spoken punctuation, and turns Pidgin into standard English. The result replaces the field, with an Undo chip. Styles (Polished, Casual, Notes, As said) and the output guard still apply.
+- **Fallbacks:** no key, no Full Access, or offline → Apple speech on the phone plus the local rules. A Groq rate limit is retried once, then Apple is used. A small badge shows **Whisper** or **Apple**.
+- **Voice tab › Whisper voice typing:** engine (Automatic / Whisper / Apple), auto-detect language, **Test voice**, and a link to get a free Groq key. The engine travels to the keyboard with *Copy for keyboard* › *Paste*.
+- No WhisperKit in the keyboard. The tests mock the network (no key is ever used by the tests).
+
 ## New in 1.2.0 — languages and layouts
 
 - **Settings › Languages** (dark screen): *Automatic* (typing follows the dictation language) or pick a typing language: English (US/UK), French, German, Spanish, Portuguese, Italian, Dutch.
